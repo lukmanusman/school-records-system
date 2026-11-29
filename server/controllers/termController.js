@@ -4,7 +4,7 @@ export const getTerms = async (req, res) => {
   try {
     const academicSessionId = Number(req.query.academicSessionId);
 
-    if (!Number.isInteger(academicSessionId)) {
+    if (!Number.isInteger(academicSessionId) || academicSessionId < 1) {
       return res.status(400).json({
         message: "A valid academic session ID is required",
       });

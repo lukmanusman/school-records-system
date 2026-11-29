@@ -2,16 +2,20 @@ import prisma from "../lib/prisma.js";
 
 export const preparePromotion = async (req, res) => {
   try {
-    const { fromClassId, toClassId, fromSessionId } = req.body;
-
     const fromClassIdNumber = Number(fromClassId);
-    const toClassIdNumber = Number(toClassId);
+    const toClassIdNumber =
+      toClassId === undefined || toClassId === null || toClassId === ""
+        ? null
+        : Number(toClassId);
     const fromSessionIdNumber = Number(fromSessionId);
 
     if (
       !Number.isInteger(fromClassIdNumber) ||
-      !Number.isInteger(toClassIdNumber) ||
-      !Number.isInteger(fromSessionIdNumber)
+      fromClassIdNumber < 1 ||
+      !Number.isInteger(fromSessionIdNumber) ||
+      fromSessionIdNumber < 1 ||
+      (toClassIdNumber !== null &&
+        (!Number.isInteger(toClassIdNumber) || toClassIdNumber < 1))
     ) {
       return res.status(400).json({
         message: "Invalid source class, target class, or academic session ID",
@@ -28,9 +32,11 @@ export const preparePromotion = async (req, res) => {
       prisma.class.findUnique({
         where: { id: fromClassIdNumber },
       }),
-      prisma.class.findUnique({
-        where: { id: toClassIdNumber },
-      }),
+      toClassIdNumber
+        ? prisma.class.findUnique({
+            where: { id: toClassIdNumber },
+          })
+        : Promise.resolve(null),
       prisma.academicSession.findUnique({
         where: { id: fromSessionIdNumber },
       }),
@@ -42,7 +48,7 @@ export const preparePromotion = async (req, res) => {
       });
     }
 
-    if (!toClass) {
+    if (toClassIdNumber !== null && !toClass) {
       return res.status(404).json({
         message: "Target class not found",
       });
@@ -65,57 +71,43 @@ export const preparePromotion = async (req, res) => {
     const classNamePattern = /^(JSS[1-3]|SS[1-3])([A-Z])$/;
 
     const fromMatch = fromClass.name.match(classNamePattern);
-    const toMatch = toClass.name.match(classNamePattern);
 
-    if (!fromMatch || !toMatch) {
+    if (!fromMatch) {
       return res.status(400).json({
         message:
-          "Promotion requires stream-based class names such as JSS1A or SS2B",
+          "Source class must use a stream-based name such as JSS1A or SS2B",
       });
     }
 
     const expectedNextLevel = nextClassMap[fromMatch[1]];
 
     if (!expectedNextLevel) {
-      return res.status(400).json({
-        message: "SS3 students cannot be promoted to another class",
-      });
-    }
+      if (toClassIdNumber !== null) {
+        return res.status(400).json({
+          message: "SS3 students graduate and must not have a target class",
+        });
+      }
+    } else {
+      if (!toClass) {
+        return res.status(400).json({
+          message: "A target class is required for this promotion",
+        });
+      }
 
-    if (toMatch[1] !== expectedNextLevel || toMatch[2] !== fromMatch[2]) {
-      return res.status(400).json({
-        message: `Invalid promotion target. ${fromClass.name} must promote to ${expectedNextLevel}${fromMatch[2]}`,
-      });
-    }
+      const toMatch = toClass.name.match(classNamePattern);
 
-    const thirdTerm = await prisma.term.findFirst({
-      where: {
-        academicSessionId: fromSessionIdNumber,
-        name: "Third Term",
-      },
-    });
+      if (!toMatch) {
+        return res.status(400).json({
+          message:
+            "Target class must use a stream-based name such as JSS2A or SS3B",
+        });
+      }
 
-    if (!thirdTerm) {
-      return res.status(404).json({
-        message: "Third Term not found for the academic session",
-      });
-    }
-
-    const publication = await prisma.resultPublication.findUnique({
-      where: {
-        classId_academicSessionId_termId: {
-          classId: fromClassIdNumber,
-          academicSessionId: fromSessionIdNumber,
-          termId: thirdTerm.id,
-        },
-      },
-    });
-
-    if (!publication || !publication.publishedAt) {
-      return res.status(409).json({
-        message:
-          "Third Term results must be published before preparing promotion",
-      });
+      if (toMatch[1] !== expectedNextLevel || toMatch[2] !== fromMatch[2]) {
+        return res.status(400).json({
+          message: `Invalid promotion target. ${fromClass.name} must promote to ${expectedNextLevel}${fromMatch[2]}`,
+        });
+      }
     }
 
     const existingPromotion = await prisma.promotion.findUnique({
@@ -134,14 +126,20 @@ export const preparePromotion = async (req, res) => {
       });
     }
 
-    const students = await prisma.student.findMany({
+    const placements = await prisma.studentClassPlacement.findMany({
       where: {
         classId: fromClassIdNumber,
+        academicSessionId: fromSessionIdNumber,
+      },
+      include: {
+        student: true,
       },
       orderBy: {
-        id: "asc",
+        studentId: "asc",
       },
     });
+
+    const students = placements.map((placement) => placement.student);
 
     const { promotion, decisionsCreated } = await prisma.$transaction(
       async (tx) => {
@@ -157,7 +155,7 @@ export const preparePromotion = async (req, res) => {
           data: students.map((student) => ({
             promotionId: promotion.id,
             studentId: student.id,
-            decision: "PROMOTE",
+            decision: fromMatch[1] === "SS3" ? "GRADUATE" : "PROMOTE",
           })),
         });
 
