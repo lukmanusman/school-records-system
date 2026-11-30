@@ -19,6 +19,7 @@ import { protect } from "./middleware/authMiddleware.js";
 import { authorize } from "./middleware/roleMiddleware.js";
 import profileImageRoutes from "./routes/profileImageRoutes.js";
 import classResultSheetRoutes from "./routes/classResultSheetRoutes.js";
+import sessionMigrationRoutes from "./routes/sessionMigrationRoutes.js";
 
 // const express = require("express");
 const app = express();
@@ -42,6 +43,7 @@ app.use("/api/result-publications", resultPublicationRoutes);
 app.use("/api/promotions", promotionRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/profile-image", profileImageRoutes);
+app.use("/api/session-migrations", sessionMigrationRoutes);
 
 // const port = process.env.PORT || 3000;
 const PORT = 5000;
