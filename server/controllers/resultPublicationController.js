@@ -225,6 +225,25 @@ export const publishResults = async (req, res) => {
       });
     }
 
+    // Third Term publication requires finalized promotion decisions.
+    if (term.name === "Third Term") {
+      const promotion = await prisma.promotion.findUnique({
+        where: {
+          fromClassId_fromSessionId: {
+            fromClassId: classIdNumber,
+            fromSessionId: academicSessionIdNumber,
+          },
+        },
+      });
+
+      if (!promotion || !promotion.finalizedAt) {
+        return res.status(409).json({
+          message:
+            "Promotion decisions for this class must be finalized before Third Term results can be published",
+        });
+      }
+    }
+
     // Check whether this report has already been published
     const existingPublication = await prisma.resultPublication.findUnique({
       where: {

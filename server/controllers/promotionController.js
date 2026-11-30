@@ -193,22 +193,27 @@ export const updatePromotionDecision = async (req, res) => {
 
     if (
       !Number.isInteger(promotionIdNumber) ||
-      !Number.isInteger(studentIdNumber)
+      promotionIdNumber < 1 ||
+      !Number.isInteger(studentIdNumber) ||
+      studentIdNumber < 1
     ) {
       return res.status(400).json({
         message: "Invalid promotion or student ID",
       });
     }
 
-    if (!["PROMOTE", "REPEAT"].includes(decision)) {
+    if (!["PROMOTE", "REPEAT", "GRADUATE"].includes(decision)) {
       return res.status(400).json({
-        message: "Decision must be PROMOTE or REPEAT",
+        message: "Decision must be PROMOTE, REPEAT, or GRADUATE",
       });
     }
 
     const promotion = await prisma.promotion.findUnique({
       where: {
         id: promotionIdNumber,
+      },
+      include: {
+        fromClass: true,
       },
     });
 
@@ -218,10 +223,32 @@ export const updatePromotionDecision = async (req, res) => {
       });
     }
 
-    if (promotion.appliedAt) {
+    if (promotion.finalizedAt || promotion.appliedAt) {
       return res.status(409).json({
-        message:
-          "Promotion decisions cannot be changed after promotion has been applied",
+        message: "Promotion decisions cannot be changed after finalization",
+      });
+    }
+
+    const classNamePattern = /^(JSS[1-3]|SS[1-3])([A-Z])$/;
+    const fromMatch = promotion.fromClass.name.match(classNamePattern);
+
+    if (!fromMatch) {
+      return res.status(400).json({
+        message: "Invalid source class name",
+      });
+    }
+
+    const isSS3 = fromMatch[1] === "SS3";
+
+    if (isSS3 && decision !== "GRADUATE") {
+      return res.status(400).json({
+        message: "SS3 students can only be marked for graduation",
+      });
+    }
+
+    if (!isSS3 && decision === "GRADUATE") {
+      return res.status(400).json({
+        message: "Only SS3 students can be marked for graduation",
       });
     }
 
@@ -265,7 +292,7 @@ export const updatePromotionDecision = async (req, res) => {
   }
 };
 
-export const applyPromotion = async (req, res) => {
+export const finalizePromotion = async (req, res) => {
   try {
     const promotionId = Number(req.body.promotionId);
 
@@ -280,6 +307,7 @@ export const applyPromotion = async (req, res) => {
         id: promotionId,
       },
       include: {
+        fromClass: true,
         decisions: true,
       },
     });
@@ -290,215 +318,126 @@ export const applyPromotion = async (req, res) => {
       });
     }
 
-    if (promotion.appliedAt) {
+    if (promotion.finalizedAt || promotion.appliedAt) {
       return res.status(409).json({
-        message: "Promotion has already been applied",
-      });
-    }
-
-    if (!promotion.toClassId) {
-      return res.status(400).json({
-        message: "Promotion does not have a target class",
+        message: "Promotion has already been finalized or applied",
       });
     }
 
     if (promotion.decisions.length === 0) {
-      return res.status(400).json({
+      return res.status(409).json({
         message: "Promotion has no student decisions",
       });
     }
 
-    // Find the source academic session.
-    const fromSession = await prisma.academicSession.findUnique({
-      where: {
-        id: promotion.fromSessionId,
-      },
-    });
-
-    if (!fromSession) {
-      return res.status(404).json({
-        message: "Source academic session not found",
-      });
-    }
-
-    if (fromSession.status !== "ACTIVE") {
-      return res.status(409).json({
-        message:
-          "Promotion can only be applied during an active academic session",
-      });
-    }
-
-    // The next session must have the immediately following sequence.
-    const nextSession = await prisma.academicSession.findUnique({
-      where: {
-        sequence: fromSession.sequence + 1,
-      },
-    });
-
-    if (!nextSession) {
-      return res.status(409).json({
-        message:
-          "The next academic session has not been created. Create it before applying promotion.",
-      });
-    }
-
-    if (nextSession.status !== "PLANNED") {
-      return res.status(409).json({
-        message: "The next academic session must be in PLANNED status",
-      });
-    }
-
-    // Find the next session's First Term.
-    const firstTerm = await prisma.term.findUnique({
-      where: {
-        academicSessionId_name: {
-          academicSessionId: nextSession.id,
-          name: "First Term",
-        },
-      },
-    });
-
-    if (!firstTerm) {
-      return res.status(409).json({
-        message: "First Term is missing from the next academic session",
-      });
-    }
-
-    if (firstTerm.status !== "UPCOMING") {
-      return res.status(409).json({
-        message: "First Term of the next session must be UPCOMING",
-      });
-    }
-
-    // Confirm that Third Term results have been published for this class.
-    const thirdTerm = await prisma.term.findUnique({
-      where: {
-        academicSessionId_name: {
-          academicSessionId: fromSession.id,
-          name: "Third Term",
-        },
-      },
-    });
-
-    if (!thirdTerm) {
-      return res.status(409).json({
-        message: "Third Term is missing from the source academic session",
-      });
-    }
-
-    const publication = await prisma.resultPublication.findUnique({
-      where: {
-        classId_academicSessionId_termId: {
-          classId: promotion.fromClassId,
-          academicSessionId: fromSession.id,
-          termId: thirdTerm.id,
-        },
-      },
-    });
-
-    if (!publication || !publication.publishedAt) {
-      return res.status(409).json({
-        message:
-          "Third Term results must be published before applying promotion",
-      });
-    }
-
-    // Verify that every current student in the source class has a decision,
-    // and that no decision belongs to a student outside that class.
-    const currentStudents = await prisma.student.findMany({
+    const placements = await prisma.studentClassPlacement.findMany({
       where: {
         classId: promotion.fromClassId,
+        academicSessionId: promotion.fromSessionId,
       },
       select: {
-        id: true,
+        studentId: true,
       },
     });
 
-    const currentStudentIds = new Set(
-      currentStudents.map((student) => student.id),
+    const placementStudentIds = new Set(
+      placements.map((placement) => placement.studentId),
     );
 
     const decisionStudentIds = new Set(
       promotion.decisions.map((decision) => decision.studentId),
     );
 
-    const hasMissingDecision = [...currentStudentIds].some(
+    const hasMissingDecision = [...placementStudentIds].some(
       (studentId) => !decisionStudentIds.has(studentId),
     );
 
     const hasUnexpectedDecision = [...decisionStudentIds].some(
-      (studentId) => !currentStudentIds.has(studentId),
+      (studentId) => !placementStudentIds.has(studentId),
     );
 
-    if (hasMissingDecision || hasUnexpectedDecision) {
+    if (
+      hasMissingDecision ||
+      hasUnexpectedDecision ||
+      placementStudentIds.size === 0
+    ) {
       return res.status(409).json({
         message:
-          "Promotion decisions must match the current student roster. Review and prepare the promotion again.",
+          "Promotion decisions must match the historical student roster for this class and academic session.",
       });
     }
 
-    // Update students, create next-session placements, and mark the
-    // promotion applied as one atomic operation.
-    await prisma.$transaction(async (tx) => {
-      for (const decision of promotion.decisions) {
-        const classId =
-          decision.decision === "PROMOTE"
-            ? promotion.toClassId
-            : promotion.fromClassId;
+    const classNamePattern = /^(JSS[1-3]|SS[1-3])([A-Z])$/;
+    const fromMatch = promotion.fromClass.name.match(classNamePattern);
 
-        if (decision.decision === "PROMOTE") {
-          await tx.student.update({
-            where: {
-              id: decision.studentId,
-            },
-            data: {
-              classId,
-            },
-          });
-        }
-
-        // PROMOTE students enter the target class.
-        // REPEAT students remain in their existing class.
-        await tx.studentClassPlacement.create({
-          data: {
-            studentId: decision.studentId,
-            classId,
-            academicSessionId: nextSession.id,
-            startingTermId: firstTerm.id,
-          },
-        });
-      }
-
-      await tx.promotion.update({
-        where: {
-          id: promotion.id,
-        },
-        data: {
-          appliedAt: new Date(),
-        },
+    if (!fromMatch) {
+      return res.status(400).json({
+        message: "Invalid source class name",
       });
+    }
+
+    const isSS3 = fromMatch[1] === "SS3";
+
+    if (isSS3 && promotion.toClassId !== null) {
+      return res.status(409).json({
+        message: "SS3 graduation records must not have a target class",
+      });
+    }
+
+    if (!isSS3 && !promotion.toClassId) {
+      return res.status(409).json({
+        message: "A target class is required for this promotion",
+      });
+    }
+
+    const hasInvalidDecision = promotion.decisions.some((decision) =>
+      isSS3
+        ? decision.decision !== "GRADUATE"
+        : !["PROMOTE", "REPEAT"].includes(decision.decision),
+    );
+
+    if (hasInvalidDecision) {
+      return res.status(409).json({
+        message: isSS3
+          ? "All SS3 students must have a GRADUATE decision"
+          : "Only PROMOTE and REPEAT decisions are allowed for this class",
+      });
+    }
+
+    const result = await prisma.promotion.updateMany({
+      where: {
+        id: promotionId,
+        finalizedAt: null,
+        appliedAt: null,
+      },
+      data: {
+        finalizedAt: new Date(),
+        finalizedById: req.user.userId,
+      },
+    });
+
+    if (result.count === 0) {
+      return res.status(409).json({
+        message: "Promotion has already been finalized or applied",
+      });
+    }
+
+    const finalizedPromotion = await prisma.promotion.findUnique({
+      where: {
+        id: promotionId,
+      },
     });
 
     return res.status(200).json({
-      message: "Promotion applied successfully",
-      promotionId: promotion.id,
-      fromSession: fromSession.name,
-      nextSession: nextSession.name,
-      studentsProcessed: promotion.decisions.length,
-      placementsCreated: promotion.decisions.length,
+      message: "Promotion finalized successfully",
+      promotion: finalizedPromotion,
+      studentsFinalized: promotion.decisions.length,
     });
   } catch (error) {
-    if (error.code === "P2002") {
-      return res.status(409).json({
-        message:
-          "A placement or other unique record already exists for this promotion. No changes were committed.",
-      });
-    }
-
-    console.error("Error applying promotion:", error);
+    console.error("Error finalizing promotion:", error);
 
     return res.status(500).json({
-      message: "Failed to apply promotion",
+      message: "Failed to finalize promotion",
     });
   }
 };
