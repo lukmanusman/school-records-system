@@ -2,6 +2,7 @@ import prisma from "../lib/prisma.js";
 
 export const preparePromotion = async (req, res) => {
   try {
+    const { fromClassId, toClassId, fromSessionId } = req.body;
     const fromClassIdNumber = Number(fromClassId);
     const toClassIdNumber =
       toClassId === undefined || toClassId === null || toClassId === ""
