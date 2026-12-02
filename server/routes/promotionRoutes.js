@@ -5,10 +5,12 @@ import {
   preparePromotion,
   updatePromotionDecision,
   finalizePromotion,
+  getPromotion,
 } from "../controllers/promotionController.js";
 
 const router = express.Router();
 
+router.get("/", protect, authorize("ADMIN"), getPromotion);
 router.post("/", protect, authorize("ADMIN"), preparePromotion);
 router.patch("/decision", protect, authorize("ADMIN"), updatePromotionDecision);
 router.post("/finalize", protect, authorize("ADMIN"), finalizePromotion);

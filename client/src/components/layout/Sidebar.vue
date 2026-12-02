@@ -5,6 +5,7 @@ import { useAuth } from '../../composables/useAuth.js'
 const { user } = useAuth()
 
 const isStudent = computed(() => user.value?.role === 'STUDENT')
+const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const canManageResults = computed(() => ['ADMIN', 'TEACHER'].includes(user.value?.role))
 </script>
 
@@ -32,9 +33,9 @@ const canManageResults = computed(() => ['ADMIN', 'TEACHER'].includes(user.value
         </div>
       </div>
 
-      <RouterLink to="/promotions"> Promotions </RouterLink>
-
-      <RouterLink to="/academic-sessions"> Academic Sessions </RouterLink>
+      <div v-if="isAdmin">
+        <RouterLink to="/promotions"> Promotions </RouterLink>
+      </div>
     </nav>
   </aside>
 </template>

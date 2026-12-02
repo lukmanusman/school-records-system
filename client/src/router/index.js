@@ -17,6 +17,7 @@ import TeacherAssignmentsView from '../views/TeacherAssignmentsView.vue'
 import ResultsView from '../views/ResultsView.vue'
 import ResultPreviewView from '../views/ResultPreviewView.vue'
 import StudentResultPreviewView from '../views/StudentResultPreviewView.vue'
+import PromotionsView from '../views/PromotionsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -100,6 +101,11 @@ const router = createRouter({
           path: 'results/student',
           name: 'student-result-preview',
           component: StudentResultPreviewView,
+        },
+        {
+          path: 'promotions',
+          name: 'promotions',
+          component: PromotionsView,
         },
       ],
     },

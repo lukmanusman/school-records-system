@@ -442,3 +442,57 @@ export const finalizePromotion = async (req, res) => {
     });
   }
 };
+
+export const getPromotion = async (req, res) => {
+  try {
+    const fromClassId = Number(req.query.fromClassId);
+    const fromSessionId = Number(req.query.fromSessionId);
+
+    if (
+      !Number.isInteger(fromClassId) ||
+      fromClassId < 1 ||
+      !Number.isInteger(fromSessionId) ||
+      fromSessionId < 1
+    ) {
+      return res.status(400).json({
+        message: "Valid source class and academic session IDs are required",
+      });
+    }
+
+    const promotion = await prisma.promotion.findUnique({
+      where: {
+        fromClassId_fromSessionId: {
+          fromClassId,
+          fromSessionId,
+        },
+      },
+      include: {
+        fromClass: true,
+        toClass: true,
+        fromSession: true,
+        decisions: {
+          include: {
+            student: true,
+          },
+          orderBy: {
+            studentId: "asc",
+          },
+        },
+      },
+    });
+
+    if (!promotion) {
+      return res.status(404).json({
+        message: "No promotion has been prepared for this class and session",
+      });
+    }
+
+    return res.status(200).json(promotion);
+  } catch (error) {
+    console.error("Error fetching promotion:", error);
+
+    return res.status(500).json({
+      message: "Failed to fetch promotion",
+    });
+  }
+};
